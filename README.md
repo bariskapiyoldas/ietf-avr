@@ -1,6 +1,6 @@
 # Coordinated software activation for network devices
 
-A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-00](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/00/), an individual Internet-Draft by Barış Kapıyoldaş. This repository is maintained independently of the IETF. The published text is available through the Datatracker.
+A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-00](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/00/), an individual Internet-Draft by Barış Kapıyoldaş. This repository is maintained independently of the IETF. [Current draft and revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/)
 
 ## Why coordinate updates?
 
@@ -35,5 +35,7 @@ The coordinator checks a supplier signature, matches the source image, verifies 
 The lock and replay history live in one process. The model trusts its clock, inventory, group definitions, and health fixtures. It does not implement durable recovery, distributed fencing, advisory discovery, real BGP sessions, telemetry, software installation, or rollback. The synthetic signed data has no standardized wire format. Do not connect this model to production devices.
 
 ## Review
+
+[Open review question: When can a router’s maintenance reservation be released after contact is lost?](https://github.com/bariskapiyoldas/ietf-avr/issues/1)
 
 See [review scenarios](REVIEW.md) for questions and ways to reproduce the behaviors. Feedback through GitHub Issues is welcome. Please use synthetic examples and omit real device names, logs, credentials and internal topology.
