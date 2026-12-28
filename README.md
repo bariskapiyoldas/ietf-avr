@@ -6,33 +6,47 @@ A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-00](https://datatr
 
 Two routers both need a security fix. Each can carry 100 units of traffic and their shared service needs 75. If both agents check the other path before either drains, both may proceed. This example serializes admission across the shared service. A reservation stays in effect after its start deadline if the outcome is uncertain.
 
-## Run the example
+## Review experiment for revision 01
 
-Use Python 3.10 or later. From the repository root on macOS or Linux, run the following commands.
+This branch explores a working revision. The Datatracker link above identifies the submitted document. The experiment uses temporary keys, synthetic device state and an HTTPS server bound to loopback. It never installs software or connects to a router.
+
+Use Python 3.10 or later with SQLite, plus the OpenSSL CLI with support for the -addext option. In an isolated environment on Linux, install the dependencies once.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python demo.py
-python -m unittest -v
 ```
 
-The demo uses synthetic timestamps, temporary signing keys and simulated health reports. Neither the tests nor the demo contact network equipment.
+Run the example and test suite together with `python verify.py`. Run `python guarded_demo.py` for the example alone. The clock advances in simulated minutes.
 
 ```text
-10 R1 reserved
-10 R2 deferred: unavailability budget exceeded
-12 R1 verified
-13 R2 reserved
-15 R2 verified
+02:00 R1 reserved
+02:03 R1 activation started, reply lost
+02:06 R2 blocked after R1 start deadline
+02:11 R1 verified after two simulated minutes
+02:11 R2 admitted on a new request
 ```
 
-## Model boundaries
+## What can be reproduced?
 
-The coordinator checks a supplier signature, matches the source image, verifies the target digest and reserves capacity across configured groups. It checks the budget again before authorizing traffic drain and before activation. A separate fixture supplies restoration evidence. A failed verification freezes the simulated rollout.
+| Command | Observation |
+| --- | --- |
+| `python reproduce.py` | The baseline admits the peer in four deliberately incomplete scenarios. |
+| `python -m unittest -v test_guarded test_revision` | A missing terminal record, an unresolved drain, a restart or changed group membership prevents premature release. Withdrawals survive restart. |
+| `python -m unittest -v test_delivery` | Local HTTPS transfer of inert bytes, interrupted reads, redirects, digest errors and staged file replacement. |
+| `python -m unittest -v test_policy_01 test_advisory` | Illustrative policy inputs and manually encoded historical vendor conditions. No live advisory lookup. |
+| `python -m unittest -v test_avr test_bridge` | Original coordinator and comparison fixtures. |
 
-The lock and replay history live in one process. The model trusts its clock, inventory, group definitions, and health fixtures. It does not implement durable recovery, distributed fencing, advisory discovery, real BGP sessions, telemetry, software installation, or rollback. The synthetic signed data has no standardized wire format. Do not connect this model to production devices.
+The guarded model binds an executor receipt and an independent service observation to the same grant. It checks the running and next-boot images, outstanding work and the observation interval. The two-minute interval is an example. A verified recovery to an affected image leaves exposure open.
+
+## Limits and review questions
+
+SQLite persists a single outstanding token and withdrawn digests. This deliberately serializes all jobs within the lab domain. A process exit with a pending operation stops further admission. The lab cannot reconstruct the lost job or reconcile it automatically. Do not discard the guard database to resume a real rollout. Use a fresh directory for each isolated experiment.
+
+The tests assume a trusted clock, correct inventory and honest signed observations. Signatures alone cannot prove that a device has no queued command. The examples provide no distributed fencing, live routing probes, real installation or rollback. The original `avr.py` and `demo.py` remain available for comparison. Use the guarded example for this branch. Do not deploy either model on production equipment.
+
+Which device evidence can rule out a delayed reboot after a lost acknowledgement? How would an operator reconcile an orphaned reservation after losing the coordinator?
 
 ## Review
 
