@@ -1,6 +1,8 @@
 # Coordinated software activation for network devices
 
-A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-00](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/00/), an individual Internet-Draft by Barış Kapıyoldaş. This repository is maintained independently of the IETF. [Current draft and revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/)
+A Python simulation accompanying the individual Internet-Draft *Coordinated Vulnerability-Triggered Software Activation for Network Devices* by Barış Kapıyoldaş. The current published revision is [draft-kapiyoldas-opsawg-avr-01](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/). [Revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/). This independent repository and Internet-Draft are not an RFC or an IETF working-group specification.
+
+The existing reference simulation was introduced with [revision 00](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/00/). It illustrates selected admission and recovery behavior; it is not a complete implementation or conformance test of revision 01.
 
 ## Why coordinate updates?
 
