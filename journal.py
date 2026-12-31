@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from avr import Coordinator, Denied, Job, require, sign
+from avr import Coordinator, Denied, Job, digest, require, sign
 from guarded import Guarded
 
 OPEN = ("reserved", "activating")
@@ -39,10 +39,15 @@ class Journaled(Guarded):
     same time. The group budgets in Coordinator._budget decide admission.
     """
 
-    def __init__(self, *args, path, executor, observer, domain="lab"):
+    def __init__(self, *args, path, executor, observer, domain="lab", key=None):
         super().__init__(*args, path=path, executor=executor, observer=observer)
+        # Device agents need a key that outlives the process. Old grants are
+        # then told apart by their epoch instead of by their signature.
+        if key is not None:
+            self.key = key
         self.domain = domain
         self.scopes = {}
+        self.decisions = {}
         self._tx = None
         with closing(self.db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -74,6 +79,7 @@ class Journaled(Guarded):
         with closing(self.db()) as db:
             rows = db.execute("SELECT id, record FROM jobs").fetchall()
         self.jobs, self.used, self.drain_time, self.scopes = {}, set(), {}, {}
+        self.decisions = {}
         for job_id, text in rows:
             r = json.loads(text)
             # The artifact bytes are not kept: a reloaded job can be cancelled
@@ -89,6 +95,8 @@ class Journaled(Guarded):
                 r["activated_at"],
             )
             self.scopes[job_id] = r["scope"]
+            if r.get("decision"):
+                self.decisions[job_id] = r["decision"]
             if r["drain_time"] is not None:
                 self.drain_time[job_id] = r["drain_time"]
             if r["state"] != "reserved":
@@ -108,6 +116,7 @@ class Journaled(Guarded):
             "activated_at": job.activated_at,
             "drain_time": self.drain_time.get(job_id),
             "scope": self.scopes[job_id],
+            "decision": self.decisions.get(job_id),
         }
         self._tx.execute(
             "INSERT OR REPLACE INTO jobs VALUES(?, ?)", (job_id, json.dumps(record))
@@ -178,6 +187,7 @@ class Journaled(Guarded):
         with self._write():
             require(isinstance(grant, dict) and "id" in grant, "invalid grant")
             self._known(grant["id"])
+            require(grant.get("epoch") == self.epoch, "grant from an earlier coordinator")
             super()._transition(grant, sig, now, drain)
             self._save(self.jobs[grant["id"]])
 
@@ -190,3 +200,66 @@ class Journaled(Guarded):
         with self._write():
             self._known(i)
             return super().reconcile(i, *args, **kwargs)
+
+    # Messages to the device agent (see agent.py)
+
+    def start_decision(self, grant, sig, now, request_id):
+        """Consume the grant once. A retry with the same request gets the same answer."""
+        require(isinstance(request_id, str) and request_id, "missing request identifier")
+        with self._write():
+            require(isinstance(grant, dict) and "id" in grant, "invalid grant")
+            self._known(grant["id"])
+            i = grant["id"]
+            job = self.jobs[i]
+            if i in self.decisions:
+                require(grant == job.grant and sig == job.signature, "grant not recognised")
+                record, signature = self.decisions[i]
+                require(record["request"] == request_id, "grant consumed by another request")
+                return dict(record), bytes.fromhex(signature)
+            require(grant.get("epoch") == self.epoch, "grant from an earlier coordinator")
+            Guarded._transition(self, grant, sig, now, False)
+            record = {
+                "type": "start",
+                "domain": self.domain,
+                "epoch": self.epoch,
+                "grant": i,
+                "request": request_id,
+                "device": job.grant["device"],
+                "source": job.grant["source"],
+                "target": job.grant["target"],
+                "token": digest(job.signature),
+                "latest_start": job.grant["expires"],
+            }
+            signature = sign(self.key, record)
+            self.decisions[i] = [record, signature.hex()]
+            self._save(job)
+            return dict(record), signature
+
+    def fence_message(self, device):
+        """Tell an agent to refuse anything older than this coordinator."""
+        with self._write():
+            record = {"type": "fence", "domain": self.domain, "epoch": self.epoch,
+                      "device": device}
+            return record, sign(self.key, record)
+
+    def revoke_message(self, job_id):
+        """Ask the agent to promise that an unstarted operation never runs."""
+        with self._write():
+            self._known(job_id)
+            job = self.jobs[job_id]
+            require(job.state == "activating", "nothing to revoke")
+            record = {"type": "revoke", "domain": self.domain, "epoch": self.epoch,
+                      "grant": job_id, "device": job.grant["device"],
+                      "token": digest(job.signature)}
+            return record, sign(self.key, record)
+
+    def _terminal(self, r, g, drain, approved_fallback):
+        if not drain and r.operation == "never-started":
+            require(r.running == g["source"], "unexpected terminal state")
+            return
+        super()._terminal(r, g, drain, approved_fallback)
+
+    def _outcome(self, r, g):
+        if r.operation == "never-started":
+            return "released_not_started"
+        return super()._outcome(r, g)

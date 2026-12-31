@@ -132,6 +132,29 @@ class Guarded(Coordinator):
             super().cancel(job_id, now)
             self.release(j)
 
+    def _terminal(self, r, g, drain, approved_fallback):
+        """Which executor outcomes may end an operation."""
+        if drain:
+            require(
+                r.operation == "drain-cancelled" and r.running == g["source"],
+                "drain unresolved",
+            )
+        elif r.running == g["source"]:
+            require(
+                r.operation == "recovered" and approved_fallback is True,
+                "fallback approval",
+            )
+        else:
+            require(
+                r.running == g["target"] and r.operation == "installed",
+                "unexpected terminal state",
+            )
+
+    def _outcome(self, r, g):
+        if r.running == g["target"] and not self.is_withdrawn(r.running):
+            return "verified"
+        return "restored_exposure_open"
+
     def reconcile(self, i, now, r, rs, h, hs, *, approved_fallback=False):
         with self.lock:
             j = self.jobs[i]
@@ -163,29 +186,11 @@ class Guarded(Coordinator):
                 start <= r.terminal <= h.start <= h.end - 2 and h.end == now,
                 "invalid observation interval",
             )
-            if drain:
-                require(
-                    r.operation == "drain-cancelled" and r.running == g["source"],
-                    "drain unresolved",
-                )
-            elif r.running == g["source"]:
-                require(
-                    r.operation == "recovered" and approved_fallback is True,
-                    "fallback approval",
-                )
-            else:
-                require(
-                    r.running == g["target"] and r.operation == "installed",
-                    "unexpected terminal state",
-                )
+            self._terminal(r, g, drain, approved_fallback)
             d = self.devices[g["device"]]
             d.image, d.healthy, d.drained, d.observed = r.running, True, False, now
             self.used.add(i)
-            j.state = (
-                "verified"
-                if r.running == g["target"] and not self.is_withdrawn(r.running)
-                else "restored_exposure_open"
-            )
+            j.state = self._outcome(r, g)
             self._record(j.state, i, now)
             self.release(j)
             return j.state

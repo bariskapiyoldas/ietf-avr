@@ -97,7 +97,7 @@ os._exit(23)
         new = self.restart()
         with self.assertRaisesRegex(Denied, "stale authority"):
             old.authorize_drain(grant, sig, 11)
-        with self.assertRaisesRegex(Denied, "signature"):
+        with self.assertRaisesRegex(Denied, "earlier coordinator"):
             new.authorize_drain(grant, sig, 11)
 
     def test_unused_reservation_can_be_cancelled_after_restart(self):

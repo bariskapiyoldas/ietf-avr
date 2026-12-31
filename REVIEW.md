@@ -8,6 +8,7 @@ Please identify the draft section, an operational assumption, a counterexample a
 | What happens if the alternate path fails between admission and drain? | Run test_peer_failure_before_drain and test_topology_change. |
 | When is it safe to release a reservation after the start deadline? | Compare test_expiry_after_drain and test_expiry_does_not_release_inflight. |
 | What does a restarted coordinator need before it can release a reservation? | Compare test_restart in test_guarded with test_restart_then_reconcile_releases in test_journal. |
+| When may capacity be released if the start decision was lost? | Run test_undelivered_decision_is_revoked_then_released and test_installer_failure_is_not_retried_or_released. |
 | Should an uncertain activation freeze only affected services? | Inspect test_uncertain_freezes (the baseline freezes the whole domain) and test_unrelated_service_is_not_blocked (the journal limits the block to shared groups). |
 | Can service return while the vulnerability remains open? | The baseline requires the target digest to release. The other models accept an approved fallback with signed evidence and keep the exposure open (test_fallback). Is that evidence enough? |
 
