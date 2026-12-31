@@ -1,6 +1,6 @@
 # Coordinated software activation for network devices
 
-A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-01](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/), an individual Internet-Draft by Barış Kapıyoldaş. This repository is maintained independently of the IETF. [Current draft and revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/)
+A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-01](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/), an individual Internet-Draft by Baris Kapiyoldas. This repository is maintained independently of the IETF. [Current draft and revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/)
 
 The draft's local experiment refers to [commit ca1d01a](https://github.com/bariskapiyoldas/ietf-avr/tree/ca1d01a0e7fff55702c4d9d3b4a0ea5ba3673ec0), with 114 tests. This branch keeps that history and continues from it. The persistent coordinator in `journal.py` and the device agent in `agent.py` are newer than the draft. The draft describes the behavior they try out, not this code.
 
