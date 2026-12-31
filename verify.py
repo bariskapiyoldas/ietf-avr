@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 if __name__ == "__main__":
-    for command in (["guarded_demo.py"], ["-m", "unittest", "discover", "-v"]):
+    for command in (["guarded_demo.py"], ["journal_demo.py"], ["-m", "unittest", "discover", "-v"]):
         subprocess.run(
             [sys.executable, "-B", *command], cwd=Path(__file__).parent, check=True
         )

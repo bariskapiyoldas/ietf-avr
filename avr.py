@@ -29,6 +29,18 @@ def require(test, reason):
     if not test:
         raise Denied(reason)
 
+MANIFEST_FIELDS = {"advisory": str, "product": str, "source": str, "target": str,
+                   "status": str, "fixed": bool, "issued": int, "expires": int}
+
+def require_manifest(record, image):
+    """Refuse malformed input as a decision, not as a KeyError or TypeError."""
+    require(isinstance(record, dict), "manifest is not an object")
+    require(isinstance(record.get("advisory"), str) and record["advisory"].strip(),
+            "missing advisory identity")
+    for name, kind in MANIFEST_FIELDS.items():
+        require(type(record.get(name)) is kind, f"manifest field missing or invalid: {name}")
+    require(isinstance(image, bytes), "image is not bytes")
+
 @dataclass
 class Device:
     name: str
@@ -126,8 +138,7 @@ class Coordinator:
             self._window(now)
             require(name in self.devices, "unknown device")
             require(not self.devices[name].drained, "already drained")
-            require(isinstance(record.get("advisory"), str) and record["advisory"].strip(),
-                    "missing advisory identity")
+            require_manifest(record, image)
             self._proof(name, record, sig, image, now)
             self._budget(name, now)
             self.counter += 1
