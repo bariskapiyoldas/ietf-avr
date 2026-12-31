@@ -23,13 +23,15 @@ def provision_agent(path):
         db.execute("INSERT INTO fence VALUES(0)")
         db.execute(
             "CREATE TABLE operations (token TEXT PRIMARY KEY, state TEXT NOT NULL,"
-            " terminal INTEGER)"
+            " terminal INTEGER, boot TEXT, source TEXT, target TEXT)"
         )
 
 
 class Agent:
-    def __init__(self, name, authority_key, *, path, domain="lab"):
+    def __init__(self, name, authority_key, *, path, domain="lab", boot_id="boot-1"):
+        """`boot_id` must change on every restart of the device."""
         self.name, self.authority, self.domain = name, authority_key, domain
+        self.boot_id = boot_id
         self.path = Path(path).resolve().as_uri() + "?mode=rw"
 
     @contextmanager
@@ -77,9 +79,13 @@ class Agent:
             "another operation is unresolved",
         )
 
-    def _set(self, db, token, state, terminal=None):
+    def _set(self, db, token, state, terminal=None, source=None, target=None):
         db.execute(
-            "INSERT OR REPLACE INTO operations VALUES(?, ?, ?)", (token, state, terminal)
+            "INSERT INTO operations VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(token) DO"
+            " UPDATE SET state = excluded.state, terminal = excluded.terminal,"
+            " boot = excluded.boot, source = coalesce(excluded.source, source),"
+            " target = coalesce(excluded.target, target)",
+            (token, state, terminal, self.boot_id, source, target),
         )
 
     def drain(self, record, signature, now, *, running, drain):
@@ -94,7 +100,7 @@ class Agent:
             require(now < record["latest_start"], "latest start time passed")
             require(running == record["source"], "source identity changed")
             self._idle(db, token)
-            self._set(db, token, "draining")
+            self._set(db, token, "draining", source=record["source"])
         drain()
         with self._write() as db:
             self._set(db, token, "drained")
@@ -121,7 +127,11 @@ class Agent:
             if state == final:
                 return state
             require(state != "draining", "drain unresolved")
-            require(state in (None, "drained", "restoring"), "operation already started")
+            # A cancelled drain never started, so it may also be revoked.
+            allowed = (None, "drained", "restoring")
+            if kind == "revoke":
+                allowed += ("cancelled",)
+            require(state in allowed, "operation already started")
             self._set(db, token, "restoring")
         finished = restore()
         require(type(finished) is int, "restore gave no completion time")
@@ -142,7 +152,8 @@ class Agent:
             require(running == record["source"], "source identity changed")
             require(digest(image) == record["target"], "image digest mismatch")
             self._idle(db, record["token"])
-            self._set(db, record["token"], "started")
+            self._set(db, record["token"], "started",
+                      source=record["source"], target=record["target"])
         # The intent is committed. An exception below leaves it "started".
         finished = install(image)
         require(type(finished) is int, "installer gave no completion time")
@@ -154,12 +165,41 @@ class Agent:
             )
         return "installed"
 
+    def recover(self, token, now, *, running, next_boot, restore):
+        """Settle an unfinished operation after a restart, without an operator.
+
+        The restart ends whatever installer or drain was still running. What
+        the device then runs, with nothing staged for a later boot, decides
+        the outcome. `restore` returns traffic and must be safe to repeat.
+        """
+        with self._write() as db:
+            row = db.execute(
+                "SELECT state, boot, source, target FROM operations WHERE token = ?",
+                (token,),
+            ).fetchone()
+        require(row is not None, "unknown operation")
+        state, boot, source, target = row
+        require(state in ("draining", "drained", "started", "restoring"),
+                "nothing to recover")
+        require(boot != self.boot_id, "restart the device first")
+        require(running == next_boot, "a different image is staged")
+        if state == "started":
+            require(running in (source, target), "unknown image, replace or reinstall")
+            final = "installed" if running == target else "interrupted"
+        else:
+            require(running == source, "unknown image, replace or reinstall")
+            final = "cancelled"
+        restore()
+        with self._write() as db:
+            self._set(db, token, final, now)
+        return final
+
     def receipt(self, token, *, running, boot):
         """Terminal evidence. There is none while an operation is unresolved."""
         with self._write() as db:
             state, terminal = self._state(db, token)
         names = {"installed": "installed", "revoked": "never-started",
-                 "cancelled": "drain-cancelled"}
+                 "cancelled": "drain-cancelled", "interrupted": "interrupted"}
         require(state in names, "no terminal record")
         operation = names[state]
         return Receipt(token, self.name, operation, terminal, running, boot, False, True)

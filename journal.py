@@ -201,6 +201,20 @@ class Journaled(Guarded):
             self._known(i)
             return super().reconcile(i, *args, **kwargs)
 
+    def overdue(self, now, limit=15):
+        """Operations open for too long, with the next step. Nothing is released here."""
+        late = []
+        for i, job in self.open_jobs().items():
+            since = job.activated_at or self.drain_time.get(i, job.grant["issued"])
+            if now - since < limit:
+                continue
+            if job.state == "activating" or job.drain_authorized:
+                step = "restart the device and let its agent recover"
+            else:
+                step = "cancel the unused reservation"
+            late.append((i, job.grant["device"], step))
+        return late
+
     # Messages to the device agent (see agent.py)
 
     def start_decision(self, grant, sig, now, request_id):
@@ -285,7 +299,7 @@ class Journaled(Guarded):
             return record, sign(self.key, record)
 
     def _terminal(self, r, g, drain, approved_fallback):
-        if not drain and r.operation == "never-started":
+        if not drain and r.operation in ("never-started", "interrupted"):
             require(r.running == g["source"], "unexpected terminal state")
             return
         super()._terminal(r, g, drain, approved_fallback)

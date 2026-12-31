@@ -50,9 +50,12 @@ In `journal.py` every job is committed before the caller is told it may proceed.
 | Installed | The agent's receipt and an independent health observation |
 | Never delivered, or delivered too late | The coordinator sends a revocation, the agent returns the traffic, records that the operation is barred, and only then signs a "never started" receipt. A health observation is still required |
 | Drained, but never activated | The agent returns the traffic, bars the operation for good and signs a "drain cancelled" receipt. A health observation is still required |
-| Drain, installer or device stopped mid-way | It cannot. The operation stays "draining" or "started" and needs an operator |
+| Drain, installer or device stopped mid-way | Restart the device. Its agent reads the running and next-boot images, returns the traffic and signs what happened: installed, interrupted or drain cancelled. A health observation is still required. No operator is needed |
+| The device does not come back, or runs an unknown image | It is not released. The redundant device keeps the traffic and its update waits until this one is repaired or replaced |
 
-A missing reply, a timeout or an expired grant is never enough on its own. These properties depend on the agent keeping its journal and on a trusted clock.
+A missing reply, a timeout or an expired grant is never enough on its own. `overdue` lists operations open for longer than a limit, with the next step, so that waiting is never silent. Triggering the restart is left to a watchdog or management controller and is not modeled. Recovery assumes that no installer survives a restart.
+
+These properties depend on the agent keeping its journal and on a trusted clock.
 
 ## What can be reproduced?
 
@@ -70,7 +73,7 @@ The guarded and persistent models bind an executor receipt and an independent se
 
 ## Limits and review questions
 
-The tests assume a trusted clock, correct inventory and honest signed observations. Signatures alone cannot prove that a device has no queued command. The journal protects one coordinator file on one host: it provides no replication or consensus, and it trusts the file's contents. The inventory is supplied again at each start. The agent is a simulation: it hears of a newer coordinator only from a message, drains only through a callable supplied by the test, and has no recovery for a half-finished drain or installation. There are no live routing probes, real installation or rollback. Do not discard a journal or guard database to resume a real rollout. Do not deploy any of these models on production equipment.
+The tests assume a trusted clock, correct inventory and honest signed observations. Signatures alone cannot prove that a device has no queued command. The journal protects one coordinator file on one host: it provides no replication or consensus, and it trusts the file's contents. The inventory is supplied again at each start. The agent is a simulation: it hears of a newer coordinator only from a message, drains only through a callable supplied by the test, and simulates a restart by changing `boot_id`. There are no live routing probes, real installation or rollback. Do not discard a journal or guard database to resume a real rollout. Do not deploy any of these models on production equipment.
 
 Which device evidence can rule out a delayed reboot after a lost acknowledgement? How would an operator reconcile a reservation after losing the journal itself?
 

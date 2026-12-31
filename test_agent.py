@@ -39,8 +39,8 @@ class AgentTests(unittest.TestCase):
         )
         return self.c
 
-    def new_agent(self, name="R1"):
-        return Agent(name, self.key.public_key(), path=self.agent_path)
+    def new_agent(self, name="R1", boot_id="boot-1"):
+        return Agent(name, self.key.public_key(), path=self.agent_path, boot_id=boot_id)
 
     def decide(self):
         self.grant, self.sig = self.f.reserve()
@@ -110,6 +110,61 @@ class AgentTests(unittest.TestCase):
             self.agent.revoke(*self.c.revoke_message(self.grant["id"]), restore=lambda: 13)
         with self.assertRaisesRegex(Denied, "budget"):
             self.f.reserve("R2", 12)
+
+    def interrupted_install(self):
+        decision = self.decide()
+
+        def broken(image):
+            raise OSError("power lost")
+
+        with self.assertRaises(OSError):
+            self.run_agent(decision, install=broken)
+        return digest(self.sig)
+
+    def recover(self, token, running, next_boot=None):
+        return self.agent.recover(
+            token, 14, running=running, next_boot=next_boot or running,
+            restore=lambda: None,
+        )
+
+    def test_restart_settles_an_interrupted_install_without_an_operator(self):
+        for running, outcome, state in (
+            ("old", "interrupted", "restored_exposure_open"),
+            ("new", "installed", "verified"),
+        ):
+            with self.subTest(running=running):
+                self.setUp()
+                token = self.interrupted_install()
+                image = self.f.old if running == "old" else digest(self.f.new)
+                (late,) = self.c.overdue(40)
+                self.assertIn("restart", late[2])
+                with self.assertRaisesRegex(Denied, "restart"):
+                    self.recover(token, image)
+                self.agent = self.new_agent(boot_id="boot-2")
+                self.assertEqual(self.recover(token, image), outcome)
+                self.assertEqual(self.finish(image), state)
+                self.assertEqual(self.c.overdue(40), [])
+                self.f.reserve("R2", 18)
+
+    def test_staged_or_unknown_image_is_not_settled(self):
+        token = self.interrupted_install()
+        self.agent = self.new_agent(boot_id="boot-2")
+        with self.assertRaisesRegex(Denied, "staged"):
+            self.recover(token, self.f.old, digest(self.f.new))
+        with self.assertRaisesRegex(Denied, "unknown image"):
+            self.recover(token, "corrupt")
+        with self.assertRaisesRegex(Denied, "budget"):
+            self.f.reserve("R2", 12)
+
+    def test_restart_after_an_undelivered_decision_can_still_be_settled(self):
+        order = self.drain_order()
+        self.agent.drain(*order, 10, running=self.f.old, drain=lambda: None)
+        self.c.devices["R1"].drained = True
+        self.c.start_decision(self.grant, self.sig, 11, "req-1")
+        self.agent = self.new_agent(boot_id="boot-2")
+        self.assertEqual(self.recover(digest(self.sig), self.f.old), "cancelled")
+        self.agent.revoke(*self.c.revoke_message(self.grant["id"]), restore=lambda: 15)
+        self.assertEqual(self.finish(self.f.old), "released_not_started")
 
     def test_undelivered_decision_is_revoked_then_released(self):
         decision = self.decide()
