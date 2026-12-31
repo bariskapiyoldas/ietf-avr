@@ -11,6 +11,23 @@ A coordinator authorizes a router to activate a software image and then loses co
 
 This study compares three ways to retain maintenance reservations across a coordinator restart. The persistent model records the authorization before issuing it and requires evidence from both the device and an independent service observer before releasing a reservation after activation.
 
+## Notation and Definitions
+
+| Term | Meaning in the activation model |
+| --- | --- |
+| R1, R2 | The two routers carrying the service in the restart experiment. Either router can serve the full demand on its own. |
+| Capacity group | Devices that jointly provide capacity for a service. A device may affect more than one group. |
+| Unavailability budget | Maximum number of group members that may be unavailable at once. The example permits one. |
+| Minimum service capacity | Capacity that the remaining usable members must supply. The example requires at least 75 units. |
+| Reservation | A record that accounts for the potential unavailability of a device in each affected group. |
+| Epoch | The generation of coordinator authority. The journal uses it to reject writes from a superseded coordinator. |
+| Grant | A signed authorization for a particular job. The device also needs a valid start decision before invoking the installer. |
+| Drain | Withdrawal of service traffic from a device before activation. |
+| Start deadline | The latest time boundary for starting an operation. Reaching it leaves the outcome of earlier work unresolved. |
+| Executor receipt | A signed statement from the device agent describing the outcome of a specific operation. |
+| Service observation | An independent record of service health over an interval associated with the same grant. |
+| Reconciliation | The coordinator’s assessment of the stored job, device receipt and service observation to determine whether it can release the reservation. |
+
 ## 1. Capacity during maintenance
 
 Two routers each have capacity for 100 units of traffic. Their shared service requires 75 units. Either router can carry the entire load while its peer undergoes maintenance. If both agents check the alternate path before either withdraws traffic, each may conclude that it can proceed.
