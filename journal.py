@@ -235,6 +235,37 @@ class Journaled(Guarded):
             self._save(job)
             return dict(record), signature
 
+    def start_drain(self, grant, sig, now):
+        """Authorize the drain once and return the order for the agent."""
+        with self._write():
+            require(isinstance(grant, dict) and "id" in grant, "invalid grant")
+            self._known(grant["id"])
+            i = grant["id"]
+            job = self.jobs[i]
+            require(grant.get("epoch") == self.epoch, "grant from an earlier coordinator")
+            if job.drain_authorized:
+                require(job.state == "reserved", "operation closed")
+                require(grant == job.grant and sig == job.signature, "grant not recognised")
+            else:
+                Guarded._transition(self, grant, sig, now, True)
+                self._save(job)
+            record = {"type": "drain", "domain": self.domain, "epoch": self.epoch,
+                      "grant": i, "device": job.grant["device"],
+                      "source": job.grant["source"], "token": digest(job.signature),
+                      "latest_start": job.grant["expires"]}
+            return record, sign(self.key, record)
+
+    def restore_message(self, job_id):
+        """Ask the agent to give up a drain that never led to activation."""
+        with self._write():
+            self._known(job_id)
+            job = self.jobs[job_id]
+            require(job.state == "reserved" and job.drain_authorized, "no drain to cancel")
+            record = {"type": "restore", "domain": self.domain, "epoch": self.epoch,
+                      "grant": job_id, "device": job.grant["device"],
+                      "token": digest(job.signature)}
+            return record, sign(self.key, record)
+
     def fence_message(self, device):
         """Tell an agent to refuse anything older than this coordinator."""
         with self._write():

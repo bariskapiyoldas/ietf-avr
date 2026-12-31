@@ -43,13 +43,14 @@ In `journal.py` every job is committed before the caller is told it may proceed.
 
 ## The device agent
 
-`agent.py` stands in for the software on the router. The coordinator turns a grant into one signed start decision with `start_decision`; repeating the request returns the same decision. The agent commits its intent before calling the installer, so a decision is run at most once. It refuses a decision that arrives at or after the latest start time, names another device or running image, or comes from a coordinator older than one it has already heard from.
+`agent.py` stands in for the software on the router. `start_drain` gives it an order to withdraw traffic, which it also records before acting. The coordinator turns a grant into one signed start decision with `start_decision`; repeating the request returns the same decision. The agent commits its intent before calling the installer, so a decision is run at most once. It refuses a decision that arrives at or after the latest start time, names another device or running image, or comes from a coordinator older than one it has already heard from.
 
 | What happened to the reply or the job | How capacity can be released |
 | --- | --- |
 | Installed | The agent's receipt and an independent health observation |
-| Never delivered, or delivered too late | The coordinator sends a revocation, the agent records it, and only then signs a "never started" receipt. A health observation is still required |
-| Installer failed or the device stopped mid-way | It cannot. The operation stays "started" and needs an operator |
+| Never delivered, or delivered too late | The coordinator sends a revocation, the agent returns the traffic, records that the operation is barred, and only then signs a "never started" receipt. A health observation is still required |
+| Drained, but never activated | The agent returns the traffic, bars the operation for good and signs a "drain cancelled" receipt. A health observation is still required |
+| Drain, installer or device stopped mid-way | It cannot. The operation stays "draining" or "started" and needs an operator |
 
 A missing reply, a timeout or an expired grant is never enough on its own. These properties depend on the agent keeping its journal and on a trusted clock.
 
@@ -69,7 +70,7 @@ The guarded and persistent models bind an executor receipt and an independent se
 
 ## Limits and review questions
 
-The tests assume a trusted clock, correct inventory and honest signed observations. Signatures alone cannot prove that a device has no queued command. The journal protects one coordinator file on one host: it provides no replication or consensus, and it trusts the file's contents. The inventory is supplied again at each start. The agent is a simulation: it hears of a newer coordinator only from a message, does not perform the drain, and has no recovery for a half-finished installation. There are no live routing probes, real installation or rollback. Do not discard a journal or guard database to resume a real rollout. Do not deploy any of these models on production equipment.
+The tests assume a trusted clock, correct inventory and honest signed observations. Signatures alone cannot prove that a device has no queued command. The journal protects one coordinator file on one host: it provides no replication or consensus, and it trusts the file's contents. The inventory is supplied again at each start. The agent is a simulation: it hears of a newer coordinator only from a message, drains only through a callable supplied by the test, and has no recovery for a half-finished drain or installation. There are no live routing probes, real installation or rollback. Do not discard a journal or guard database to resume a real rollout. Do not deploy any of these models on production equipment.
 
 Which device evidence can rule out a delayed reboot after a lost acknowledgement? How would an operator reconcile a reservation after losing the journal itself?
 

@@ -107,7 +107,7 @@ class AgentTests(unittest.TestCase):
         with self.assertRaisesRegex(Denied, "terminal"):
             self.agent.receipt(digest(self.sig), running=self.f.old, boot=self.f.old)
         with self.assertRaisesRegex(Denied, "already started"):
-            self.agent.revoke(*self.c.revoke_message(self.grant["id"]), 13)
+            self.agent.revoke(*self.c.revoke_message(self.grant["id"]), restore=lambda: 13)
         with self.assertRaisesRegex(Denied, "budget"):
             self.f.reserve("R2", 12)
 
@@ -116,7 +116,7 @@ class AgentTests(unittest.TestCase):
         self.restart()
         with self.assertRaisesRegex(Denied, "terminal"):
             self.agent.receipt(digest(self.sig), running=self.f.old, boot=self.f.old)
-        self.agent.revoke(*self.c.revoke_message(self.grant["id"]), 13)
+        self.agent.revoke(*self.c.revoke_message(self.grant["id"]), restore=lambda: 13)
         with self.assertRaises(Denied):
             self.run_agent(decision)
         self.assertEqual(self.finish(self.f.old), "released_not_started")
@@ -137,6 +137,67 @@ class AgentTests(unittest.TestCase):
             self.c.authorize_drain(grant, sig, 11)
         with self.assertRaisesRegex(Denied, "earlier coordinator"):
             self.c.start_decision(grant, sig, 11, "req-1")
+
+    def drain_order(self):
+        self.grant, self.sig = self.f.reserve()
+        return self.c.start_drain(self.grant, self.sig, 10)
+
+    def test_drain_then_install(self):
+        order = self.drain_order()
+        calls = []
+        for _ in range(2):
+            self.agent.drain(*order, 10, running=self.f.old, drain=lambda: calls.append(1))
+        self.assertEqual(calls, [1])
+        self.c.devices["R1"].drained = True
+        decision = self.c.start_decision(self.grant, self.sig, 11, "req-1")
+        self.assertEqual(self.run_agent(decision), "installed")
+        self.assertEqual(self.finish(digest(self.f.new)), "verified")
+
+    def test_cancelled_drain_releases_and_never_installs(self):
+        order = self.drain_order()
+        self.agent.drain(*order, 10, running=self.f.old, drain=lambda: None)
+        self.restart()
+        self.agent.restore(*self.c.restore_message(self.grant["id"]), restore=lambda: 12)
+        with self.assertRaisesRegex(Denied, "cancelled"):
+            self.agent.drain(*self.c_drain_replay(order), 10, running=self.f.old,
+                             drain=lambda: self.fail("drained again"))
+        self.assertEqual(self.finish(self.f.old), "restored_exposure_open")
+        self.f.reserve("R2", 18)
+
+    def c_drain_replay(self, order):
+        """The same order with the newest epoch, as a late retransmission could carry."""
+        record = {**order[0], "epoch": self.c.epoch}
+        return record, sign(self.key, record)
+
+    def test_revoking_a_drained_device_returns_its_traffic(self):
+        order = self.drain_order()
+        self.agent.drain(*order, 10, running=self.f.old, drain=lambda: None)
+        self.c.devices["R1"].drained = True
+        self.c.start_decision(self.grant, self.sig, 11, "req-1")
+        returned = []
+
+        def restore():
+            returned.append(True)
+            return 13
+
+        self.agent.revoke(*self.c.revoke_message(self.grant["id"]), restore=restore)
+        self.assertEqual(returned, [True])
+        self.assertEqual(self.finish(self.f.old), "released_not_started")
+
+    def test_interrupted_drain_cannot_be_released(self):
+        order = self.drain_order()
+
+        def broken():
+            raise OSError("reply lost")
+
+        with self.assertRaises(OSError):
+            self.agent.drain(*order, 10, running=self.f.old, drain=broken)
+        with self.assertRaisesRegex(Denied, "drain unresolved"):
+            self.agent.restore(*self.c.restore_message(self.grant["id"]), restore=lambda: 12)
+        with self.assertRaisesRegex(Denied, "terminal"):
+            self.agent.receipt(digest(self.sig), running=self.f.old, boot=self.f.old)
+        with self.assertRaisesRegex(Denied, "budget"):
+            self.f.reserve("R2", 12)
 
     def test_agent_checks_device_artifact_and_signature(self):
         record, signature = self.decide()

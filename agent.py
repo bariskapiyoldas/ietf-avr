@@ -58,7 +58,7 @@ class Agent:
         return row or (None, None)
 
     def state(self, token):
-        """None, "started", "installed" or "revoked"."""
+        """None, or draining, drained, started, installed, revoked, restoring, cancelled."""
         with self._write() as db:
             return self._state(db, token)[0]
 
@@ -66,26 +66,83 @@ class Agent:
         with self._write() as db:
             self._accept(db, "fence", record, signature)
 
+    def _idle(self, db, token):
+        """No other operation may be in the middle of changing the device."""
+        require(
+            not db.execute(
+                "SELECT 1 FROM operations WHERE token != ? AND state IN"
+                " ('draining', 'drained', 'started', 'restoring')",
+                (token,),
+            ).fetchone(),
+            "another operation is unresolved",
+        )
+
+    def _set(self, db, token, state, terminal=None):
+        db.execute(
+            "INSERT OR REPLACE INTO operations VALUES(?, ?, ?)", (token, state, terminal)
+        )
+
+    def drain(self, record, signature, now, *, running, drain):
+        """Withdraw traffic once. An interrupted drain stays "draining"."""
+        token = record.get("token") if isinstance(record, dict) else None
+        with self._write() as db:
+            self._accept(db, "drain", record, signature)
+            state, _ = self._state(db, token)
+            if state is not None:
+                require(state not in ("revoked", "restoring", "cancelled"), "drain cancelled")
+                return state
+            require(now < record["latest_start"], "latest start time passed")
+            require(running == record["source"], "source identity changed")
+            self._idle(db, token)
+            self._set(db, token, "draining")
+        drain()
+        with self._write() as db:
+            self._set(db, token, "drained")
+        return "drained"
+
+    def restore(self, record, signature, *, restore):
+        """Give up a drain: return traffic and bar the operation for good."""
+        return self._withdraw("restore", "cancelled", record, signature, restore)
+
+    def revoke(self, record, signature, *, restore):
+        """Bar an activation that has not started, even if its decision arrives later."""
+        return self._withdraw("revoke", "revoked", record, signature, restore)
+
+    def _withdraw(self, kind, final, record, signature, restore):
+        """`restore` returns traffic and must be safe to repeat.
+
+        A drain or installation still in progress is refused, because it could
+        finish after the traffic had been returned.
+        """
+        with self._write() as db:
+            self._accept(db, kind, record, signature)
+            token = record["token"]
+            state, _ = self._state(db, token)
+            if state == final:
+                return state
+            require(state != "draining", "drain unresolved")
+            require(state in (None, "drained", "restoring"), "operation already started")
+            self._set(db, token, "restoring")
+        finished = restore()
+        require(type(finished) is int, "restore gave no completion time")
+        with self._write() as db:
+            self._set(db, token, final, finished)
+        return final
+
     def execute(self, record, signature, now, *, running, image, install):
         """Start once. Repeating a delivered decision returns the stored state."""
         with self._write() as db:
             self._accept(db, "start", record, signature)
             state, _ = self._state(db, record["token"])
-            if state is not None:
-                require(state != "revoked", "operation revoked")
+            if state not in (None, "drained"):
+                require(state not in ("revoked", "restoring", "cancelled"), "operation revoked")
+                require(state != "draining", "drain unresolved")
                 return state
             require(now < record["latest_start"], "latest start time passed")
             require(running == record["source"], "source identity changed")
             require(digest(image) == record["target"], "image digest mismatch")
-            require(
-                not db.execute(
-                    "SELECT 1 FROM operations WHERE state = 'started'"
-                ).fetchone(),
-                "another operation is unresolved",
-            )
-            db.execute(
-                "INSERT INTO operations VALUES(?, 'started', NULL)", (record["token"],)
-            )
+            self._idle(db, record["token"])
+            self._set(db, record["token"], "started")
         # The intent is committed. An exception below leaves it "started".
         finished = install(image)
         require(type(finished) is int, "installer gave no completion time")
@@ -97,22 +154,12 @@ class Agent:
             )
         return "installed"
 
-    def revoke(self, record, signature, now):
-        """Bar an operation that has not started, even if its decision arrives later."""
-        with self._write() as db:
-            self._accept(db, "revoke", record, signature)
-            state, _ = self._state(db, record["token"])
-            require(state in (None, "revoked"), "operation already started")
-            if state is None:
-                db.execute(
-                    "INSERT INTO operations VALUES(?, 'revoked', ?)",
-                    (record["token"], now),
-                )
-
     def receipt(self, token, *, running, boot):
         """Terminal evidence. There is none while an operation is unresolved."""
         with self._write() as db:
             state, terminal = self._state(db, token)
-        require(state in ("installed", "revoked"), "no terminal record")
-        operation = "installed" if state == "installed" else "never-started"
+        names = {"installed": "installed", "revoked": "never-started",
+                 "cancelled": "drain-cancelled"}
+        require(state in names, "no terminal record")
+        operation = names[state]
         return Receipt(token, self.name, operation, terminal, running, boot, False, True)
