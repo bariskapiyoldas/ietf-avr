@@ -1,26 +1,66 @@
-# Coordinated software activation for network devices
+# Coordinated Software Activation for Network Devices
 
-A Python simulation accompanying [draft-kapiyoldas-opsawg-avr-01](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/), an individual Internet-Draft by Baris Kapiyoldas. This repository is maintained independently of the IETF. [Current draft and revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/)
+**[Barış Kapıyoldaş](https://github.com/bariskapiyoldas)** · Author and Developer  
+Independent Researcher, Türkiye
 
-The draft's local experiment refers to [commit ca1d01a](https://github.com/bariskapiyoldas/ietf-avr/tree/ca1d01a0e7fff55702c4d9d3b4a0ea5ba3673ec0), with 114 tests. This branch keeps that history and continues from it. The persistent coordinator in `journal.py` and the device agent in `agent.py` are newer than the draft. The draft describes the behavior they try out, not this code.
+[Internet-Draft](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/) · [Revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/) · [Review scenarios](REVIEW.md)
 
-## Why coordinate updates?
+## Abstract
 
-Two routers both need a security fix. Each can carry 100 units of traffic and their shared service needs 75. If both agents check the other path before either drains, both may proceed. This example serializes admission across the shared service. A reservation stays in effect after its start deadline if the outcome is uncertain.
+A coordinator authorizes a router to activate a software image and then loses contact with it. The router may have completed the installation, stopped midway, or never received the instruction. Each outcome requires a different recovery action. A second router carrying the same service must remain available while the first router’s state is uncertain.
 
-## Run it
+This study compares three ways to retain maintenance reservations across a coordinator restart. The persistent model records the authorization before issuing it and requires evidence from both the device and an independent service observer before releasing a reservation after activation.
 
-The experiment uses temporary keys, synthetic device state and an HTTPS server bound to loopback. It never installs software or connects to a router.
+## 1. Capacity during maintenance
 
-Use Python 3.10 or later with SQLite, plus the OpenSSL CLI with support for the -addext option. In an isolated environment on Linux, install the dependencies once.
+Two routers each have capacity for 100 units of traffic. Their shared service requires 75 units. Either router can carry the entire load while its peer undergoes maintenance. If both agents check the alternate path before either withdraws traffic, each may conclude that it can proceed.
+
+A coordinator serializes these decisions across the service group. The latest permitted start time limits when a router may begin activation. Once the coordinator has authorized work, the reservation can outlive that deadline.
+
+## 2. Coordinator models
+
+| Model | Admission rule | State after restart |
+| --- | --- | --- |
+| [Baseline](avr.py) | Check each capacity group against reservations held in memory. | The coordinator loses outstanding reservations and may admit the peer. |
+| [Guarded](guarded.py) | Allow one operation across the entire domain. | Admission remains blocked when the coordinator cannot reconstruct the job. |
+| [Journaled](journal.py) | Check capacity groups and commit each reservation to SQLite before returning a grant. | The successor reloads open jobs and reconciles their outcomes. |
+
+The [individual Internet-Draft](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/) cites the [114-test revision](https://github.com/bariskapiyoldas/ietf-avr/tree/ca1d01a0e7fff55702c4d9d3b4a0ea5ba3673ec0). The journaled coordinator and device agent were developed after that revision. This repository is maintained independently of the IETF.
+
+### 2.1. Change of coordinator
+
+The successor takes ownership of the journal under a higher epoch. The journal rejects further writes from the previous coordinator. The device agent rejects an older epoch once it has observed a newer one. Until that message arrives, the agent cannot infer that ownership has changed.
+
+The coordinator can cancel a reservation directly if it never authorized a drain. Once it has authorized one, it retains the reservation until it can reconcile the device and service records. A change in group membership blocks new admissions while any operation remains open.
+
+## 3. Device state and recovery
+
+The [device agent](agent.py) records a drain instruction before withdrawing traffic. The coordinator issues a signed start decision for the grant. A retry returns the same decision. The agent records its intent before invoking the installer, so repeated delivery cannot start a second installation. It rejects decisions for a different device or running image and decisions received at or after the start deadline.
+
+The executor’s receipt and the independent service observation must refer to the same grant. The coordinator checks the running image, the next-boot image, any outstanding work and the observation interval. The example uses two minutes of observation.
+
+| Device outcome | Evidence required before release |
+| --- | --- |
+| Installation completed | Installation receipt and independent confirmation of service health |
+| Start decision missing or late | Revocation, restoration of traffic, a durable prohibition on starting the operation, a signed “never started” receipt and a health observation |
+| Traffic withdrawn without activation | Traffic restored, operation barred, signed “drain cancelled” receipt and a health observation |
+| Restart during withdrawal or installation | Reconcile running and next-boot images, restore traffic, record the outcome and verify service health |
+| Device unavailable or running an unknown image | Keep the reservation open. The peer continues to carry traffic while repair or replacement is pending. |
+
+Recovery can restore service while leaving the device on an affected image. In that case the software exposure remains open. The `overdue` query lists unresolved operations and the next recovery action.
+
+## 4. Reproducing a lost activation reply
+
+The experiment uses synthetic device state, temporary keys and a loopback HTTPS server. It runs on Linux with Python 3.10 or later, SQLite and an OpenSSL CLI that supports `-addext`.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
+python verify.py
 ```
 
-`python verify.py` runs both examples and the whole test suite. The clock advances in simulated minutes. The persistent example (`python journal_demo.py`) prints:
+Run `python journal_demo.py` to isolate the restart experiment. The timestamps below are simulated.
 
 ```text
 02:00 R1 reserved
@@ -31,33 +71,9 @@ python -m pip install -r requirements.txt
 02:11 R2 admitted on a new request
 ```
 
-## Three models
+At 02:06, the successor still holds R1’s reservation. At 02:11, the signed receipt and health observation allow it to release the reservation. R2 can then proceed on a fresh request.
 
-| Model | Outstanding operations | After a coordinator restart |
-| --- | --- | --- |
-| `avr.py`, baseline | Limited by capacity groups, in memory | Reservations are forgotten and the peer can be admitted |
-| `guarded.py`, the draft's experiment | One across the whole domain | Admission stays blocked; the lost job cannot be reconciled |
-| `journal.py` | Limited by capacity groups, stored in SQLite | The job is reloaded and released only by cancellation or signed evidence |
-
-In `journal.py` every job is committed before the caller is told it may proceed. A newer coordinator takes over the journal under a higher epoch, the older one is refused, and grants signed by it can no longer start anything. A reservation that never authorized a drain can be cancelled. Anything further needs the same executor receipt and service observation as before. A change to the capacity groups stops new admissions while any operation is open.
-
-## The device agent
-
-`agent.py` stands in for the software on the router. `start_drain` gives it an order to withdraw traffic, which it also records before acting. The coordinator turns a grant into one signed start decision with `start_decision`; repeating the request returns the same decision. The agent commits its intent before calling the installer, so a decision is run at most once. It refuses a decision that arrives at or after the latest start time, names another device or running image, or comes from a coordinator older than one it has already heard from.
-
-| What happened to the reply or the job | How capacity can be released |
-| --- | --- |
-| Installed | The agent's receipt and an independent health observation |
-| Never delivered, or delivered too late | The coordinator sends a revocation, the agent returns the traffic, records that the operation is barred, and only then signs a "never started" receipt. A health observation is still required |
-| Drained, but never activated | The agent returns the traffic, bars the operation for good and signs a "drain cancelled" receipt. A health observation is still required |
-| Drain, installer or device stopped mid-way | Restart the device. Its agent reads the running and next-boot images, returns the traffic and signs what happened: installed, interrupted or drain cancelled. A health observation is still required. No operator is needed |
-| The device does not come back, or runs an unknown image | It is not released. The redundant device keeps the traffic and its update waits until this one is repaired or replaced |
-
-A missing reply, a timeout or an expired grant is never enough on its own. `overdue` lists operations open for longer than a limit, with the next step, so that waiting is never silent. Triggering the restart is left to a watchdog or management controller and is not modeled. Recovery assumes that no installer survives a restart.
-
-These properties depend on the agent keeping its journal and on a trusted clock.
-
-## What can be reproduced?
+### 4.1. Additional experiments
 
 | Command | Observation |
 | --- | --- |
@@ -69,20 +85,20 @@ These properties depend on the agent keeping its journal and on a trusted clock.
 | `python -m unittest -v test_policy_01 test_advisory` | Illustrative policy inputs and manually encoded historical vendor conditions. No live advisory lookup. |
 | `python -m unittest -v test_avr test_bridge` | Original coordinator and comparison fixtures. |
 
-The guarded and persistent models bind an executor receipt and an independent service observation to the same grant. They check the running and next-boot images, outstanding work and the observation interval. The two-minute interval is an example. A verified recovery to an affected image leaves exposure open.
+## 5. Assumptions and limitations
 
-## Limits and review questions
+The experiment assumes a trusted clock, accurate inventory, durable journals and truthful observations. A signature authenticates the report’s source. Whether a command remains queued on a device depends on what the observer can actually inspect.
 
-The tests assume a trusted clock, correct inventory and honest signed observations. Signatures alone cannot prove that a device has no queued command. The journal protects one coordinator file on one host: it provides no replication or consensus, and it trusts the file's contents. The inventory is supplied again at each start. The agent is a simulation: it hears of a newer coordinator only from a message, drains only through a callable supplied by the test, and simulates a restart by changing `boot_id`. There are no live routing probes, real installation or rollback. Do not discard a journal or guard database to resume a real rollout. Do not deploy any of these models on production equipment.
+The journal uses one file on one host. The model assumes that the file remains intact and that the operator supplies inventory on restart. It provides neither replication nor distributed consensus. The simulated agent changes `boot_id` to represent a restart and assumes that no installer survives it. An external watchdog or management controller would have to initiate the restart.
 
-Which device evidence can rule out a delayed reboot after a lost acknowledgement? How would an operator reconcile a reservation after losing the journal itself?
+The tests perform no live route probes, firmware installations or rollbacks. These models are intended for isolated experiments. Discarding the journal to unblock a rollout would erase the evidence needed to assess outstanding work.
 
-## Review
+## 6. Open questions
 
-[Open review question: When can a router’s maintenance reservation be released after contact is lost?](https://github.com/bariskapiyoldas/ietf-avr/issues/1)
+Which device records can exclude a delayed reboot after an acknowledgment is lost? If the journal itself is lost, how can a successor reconstruct outstanding reservations?
 
-See [review scenarios](REVIEW.md) for questions and ways to reproduce the behaviors. Feedback through GitHub Issues is welcome. Please use synthetic examples and omit real device names, logs, credentials and internal topology.
+The [review scenarios](REVIEW.md) describe the failure cases. Contributions to the [discussion of reservation release](https://github.com/bariskapiyoldas/ietf-avr/issues/1) should use synthetic examples and omit credentials, production logs, device names and internal topology.
 
 ## License
 
-The code and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). The Internet-Draft is subject to the IETF Trust Legal Provisions, not this license.
+The [Apache License 2.0](LICENSE) covers the code and documentation in this repository. The IETF Trust Legal Provisions apply to the Internet-Draft.
