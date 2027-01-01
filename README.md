@@ -3,7 +3,7 @@
 **[Barış Kapıyoldaş](https://github.com/bariskapiyoldas)** · Author and Developer  
 Independent Researcher, Türkiye · [ORCID 0009-0007-5217-6138](https://orcid.org/0009-0007-5217-6138)
 
-[Internet-Draft](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/) · [Revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/) · [Review scenarios](REVIEW.md)
+**Internet Engineering Task Force** (IETF) · [Datatracker](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/01/) · [Revision history](https://datatracker.ietf.org/doc/draft-kapiyoldas-opsawg-avr/) · [Review scenarios](REVIEW.md)
 
 ## Abstract
 
