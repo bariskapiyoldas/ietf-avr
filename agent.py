@@ -59,35 +59,41 @@ class Agent:
         """The replacement authority keys, oldest first. Usually there are none."""
         db.execute(
             "CREATE TABLE IF NOT EXISTS enrolled"
-            " (seq INTEGER PRIMARY KEY, key BLOB UNIQUE NOT NULL)"
+            " (number INTEGER PRIMARY KEY, key BLOB UNIQUE NOT NULL)"
         )
-        return [row[0] for row in db.execute("SELECT key FROM enrolled ORDER BY seq")]
+        return db.execute("SELECT number, key FROM enrolled ORDER BY number").fetchall()
 
     def _authority(self, db):
         keys = self._enrolled(db)
-        return Ed25519PublicKey.from_public_bytes(keys[-1]) if keys else self.authority
+        return Ed25519PublicKey.from_public_bytes(keys[-1][1]) if keys else self.authority
 
-    def adopt(self, new_key):
+    def adopt(self, new_key, number):
         """Replace the authority key and report what the device has recorded.
 
         For a coordinator that lost its journal. The caller stands for a trusted
         enrollment channel outside the coordinator's own messages. The change
         and the report are one transaction, so no command signed with the old
-        key can take effect after the report was taken. Repeating the call with
-        the same key returns the current report.
+        key can take effect after the report was taken. The enrollment channel
+        numbers each replacement, and a device never goes back to a lower
+        number. Without that order, a late call from an abandoned successor
+        could take back a device that a newer successor had already read.
+        Repeating the call with the same key and number returns the report.
         """
         raw = new_key.public_bytes_raw()
         with self._write() as db:
             keys = self._enrolled(db)
-            if keys[-1:] != [raw]:
-                require(raw not in keys and raw != self.authority.public_bytes_raw(),
-                        "retired key")
-                db.execute("INSERT INTO enrolled (key) VALUES(?)", (raw,))
+            current = keys[-1] if keys else (0, None)
+            if current != (number, raw):
+                require(type(number) is int and number > current[0], "stale enrollment")
+                require(raw != self.authority.public_bytes_raw()
+                        and all(raw != key for _, key in keys), "retired key")
+                db.execute("INSERT INTO enrolled VALUES(?, ?)", (number, raw))
                 # Epochs issued under the old key no longer order anything.
                 db.execute("UPDATE fence SET epoch = 0")
             rows = db.execute("SELECT token, state FROM operations ORDER BY token")
             return {"type": "survey", "domain": self.domain, "device": self.name,
-                    "key": raw.hex(), "operations": [list(row) for row in rows]}
+                    "key": raw.hex(), "number": number,
+                    "operations": [list(row) for row in rows]}
 
     def _state(self, db, token):
         row = db.execute(

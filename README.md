@@ -54,9 +54,19 @@ The coordinator can cancel a reservation directly if it never authorized a drain
 
 A new empty journal knows of no reservations and would admit the peer while a device is still drained. [rebuild.py](rebuild.py) rebuilds from the devices instead.
 
-1. Every device in the inventory adopts a new authority key and reports its operations in one local transaction. Commands signed with the old key are refused from then on, including commands still in transit.
+1. Every device in the inventory adopts a new authority key and reports its operations in one local transaction. Commands signed with the old key are refused from then on, including commands still in transit. The enrollment channel numbers each attempt, and a device never returns to a lower number.
 2. A missing report stops the rebuild. Silence is not evidence that a device is idle.
 3. Each unfinished operation holds the device's capacity until a signed terminal receipt and a later health observation release it.
+
+The number matters when two successors recover at once. Without it, a late enrollment from one can take back a device that the other has already read. [test_successors.py](test_successors.py) runs every ordering of two successors, two devices and one drain each, with all four choices of router:
+
+| Enrollment rule | Runs that drained both routers |
+| --- | ---: |
+| Last request wins | 36 of 320 |
+| Higher number only | 0 of 320 |
+| Both successors given the same number | 0 of 320, some runs stall |
+
+An earlier revision of this model had no number and allowed the first case. The counts cover event orders and carry no probabilities. The number has to be issued and kept outside the coordinator journal.
 
 Reading the devices without changing the key is not enough: a drain order can arrive after the reading. Raising the epoch also falls short, because the lost journal may have issued a higher epoch than any device has seen.
 
@@ -109,6 +119,7 @@ At 02:06, the successor still holds R1’s reservation. At 02:11, the signed rec
 | `python reproduce.py` | The baseline admits the peer in four deliberately incomplete scenarios. |
 | `python -m unittest -v test_journal` | Restart and abrupt exit followed by reconciliation, stale coordinator, concurrent requests, unrelated service groups, refusal history. |
 | `python -m unittest -v test_rebuild` | Lost journal: key change, delayed orders, a silent device, held capacity and release on evidence. |
+| `python -m unittest -v test_successors` | Two successors recovering at once, every ordering, with and without enrollment numbers. |
 | `python -m unittest -v test_agent` | Repeated and late delivery, installer failure, revocation before release, fencing of an older coordinator. |
 | `python -m unittest -v test_guarded test_revision` | A missing terminal record, an unresolved drain, a restart or changed group membership prevents premature release. Withdrawals survive restart. |
 | `python -m unittest -v test_delivery` | Local HTTPS transfer of inert bytes, interrupted reads, redirects, digest errors and staged file replacement. |

@@ -5,6 +5,9 @@ an operation. Here every device in the inventory first adopts a new authority
 key and reports its operations. An operation that is not finished holds the
 device's capacity until signed evidence releases it.
 
+The enrollment channel gives each attempt a number higher than any before it,
+kept outside the journal.
+
 The operator supplies what the devices cannot: inventory, capacity groups,
 policy, fresh health observations and the list of withdrawn targets.
 """
@@ -20,7 +23,7 @@ FINISHED = ("installed", "cancelled", "revoked", "interrupted")
 TERMINAL_RECEIPTS = ("installed", "drain-cancelled", "never-started", "interrupted")
 
 
-def holds_from(surveys, *, devices, key, executor, domain="lab"):
+def holds_from(surveys, *, devices, key, number, executor, domain="lab"):
     """Check one signed survey per device and return the unfinished operations.
 
     `surveys` maps a device name to (report, signature). A missing, extra or
@@ -34,16 +37,18 @@ def holds_from(surveys, *, devices, key, executor, domain="lab"):
                 and report.get("device") == name, "wrong report")
         require(report.get("key") == key.public_key().public_bytes_raw().hex(),
                 "report predates the new key")
+        require(report.get("number") == number, "report from another enrollment")
         holds += [(name, token, state) for token, state in report["operations"]
                   if state not in FINISHED]
     return holds
 
 
 def rebuild(surveys, *, path, devices, groups, policy, vendor, executor, observer,
-            key, withdrawn, surveyed_at, domain="lab"):
+            key, number, withdrawn, surveyed_at, domain="lab"):
     """Create the replacement journal. Nothing is written unless checks pass."""
     names = [d.name for d in devices]
-    holds = holds_from(surveys, devices=names, key=key, executor=executor, domain=domain)
+    holds = holds_from(surveys, devices=names, key=key, number=number,
+                       executor=executor, domain=domain)
     require(all(d.observed >= surveyed_at for d in devices),
             "health must be observed after the survey")
     provision(path)

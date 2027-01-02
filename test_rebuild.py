@@ -50,7 +50,7 @@ class RebuildTests(unittest.TestCase):
             *order, 10, running=self.f.old, drain=lambda: self.traffic.append("drain"))
 
     def survey(self, name):
-        report = self.agents[name].adopt(self.new_key.public_key())
+        report = self.agents[name].adopt(self.new_key.public_key(), 1)
         return report, sign(self.x, report)
 
     def rebuild(self, surveys=None, *, path="new.db", withdrawn=(), observed=20):
@@ -60,7 +60,7 @@ class RebuildTests(unittest.TestCase):
         return rebuild(
             surveys, path=self.root / path, devices=self.devices, groups=self.groups,
             policy=self.policy, vendor=self.vendor, executor=self.x.public_key(),
-            observer=self.o.public_key(), key=self.new_key, withdrawn=withdrawn,
+            observer=self.o.public_key(), key=self.new_key, number=1, withdrawn=withdrawn,
             surveyed_at=20)
 
     def admit(self, c, name="R2"):
@@ -159,7 +159,7 @@ class RebuildTests(unittest.TestCase):
         with self.assertRaisesRegex(Denied, "untrusted"):
             self.deliver(order)
         with self.assertRaisesRegex(Denied, "retired key"):
-            self.agents["R1"].adopt(self.old_key.public_key())
+            self.agents["R1"].adopt(self.old_key.public_key(), 2)
 
     def test_holds_and_withdrawals_survive_another_restart(self):
         self.deliver(self.drain_order())
