@@ -10,6 +10,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from avr import digest, require, verified
 from guarded import Receipt
 
@@ -43,7 +45,7 @@ class Agent:
     def _accept(self, db, kind, record, signature):
         """Check origin, addressee and age, then remember the newest epoch."""
         require(
-            isinstance(record, dict) and verified(self.authority, record, signature),
+            isinstance(record, dict) and verified(self._authority(db), record, signature),
             "untrusted message",
         )
         require(record.get("type") == kind, "wrong message type")
@@ -52,6 +54,40 @@ class Agent:
         (epoch,) = db.execute("SELECT epoch FROM fence").fetchone()
         require(record["epoch"] >= epoch, "stale authority")
         db.execute("UPDATE fence SET epoch = ?", (record["epoch"],))
+
+    def _enrolled(self, db):
+        """The replacement authority keys, oldest first. Usually there are none."""
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS enrolled"
+            " (seq INTEGER PRIMARY KEY, key BLOB UNIQUE NOT NULL)"
+        )
+        return [row[0] for row in db.execute("SELECT key FROM enrolled ORDER BY seq")]
+
+    def _authority(self, db):
+        keys = self._enrolled(db)
+        return Ed25519PublicKey.from_public_bytes(keys[-1]) if keys else self.authority
+
+    def adopt(self, new_key):
+        """Replace the authority key and report what the device has recorded.
+
+        For a coordinator that lost its journal. The caller stands for a trusted
+        enrollment channel outside the coordinator's own messages. The change
+        and the report are one transaction, so no command signed with the old
+        key can take effect after the report was taken. Repeating the call with
+        the same key returns the current report.
+        """
+        raw = new_key.public_bytes_raw()
+        with self._write() as db:
+            keys = self._enrolled(db)
+            if keys[-1:] != [raw]:
+                require(raw not in keys and raw != self.authority.public_bytes_raw(),
+                        "retired key")
+                db.execute("INSERT INTO enrolled (key) VALUES(?)", (raw,))
+                # Epochs issued under the old key no longer order anything.
+                db.execute("UPDATE fence SET epoch = 0")
+            rows = db.execute("SELECT token, state FROM operations ORDER BY token")
+            return {"type": "survey", "domain": self.domain, "device": self.name,
+                    "key": raw.hex(), "operations": [list(row) for row in rows]}
 
     def _state(self, db, token):
         row = db.execute(

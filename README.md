@@ -50,6 +50,18 @@ The successor takes ownership of the journal under a higher epoch. The journal r
 
 The coordinator can cancel a reservation directly if it never authorized a drain. Once it has authorized one, it retains the reservation until it can reconcile the device and service records. A change in group membership blocks new admissions while any operation remains open.
 
+### 2.2. Loss of the journal
+
+A new empty journal knows of no reservations and would admit the peer while a device is still drained. [rebuild.py](rebuild.py) rebuilds from the devices instead.
+
+1. Every device in the inventory adopts a new authority key and reports its operations in one local transaction. Commands signed with the old key are refused from then on, including commands still in transit.
+2. A missing report stops the rebuild. Silence is not evidence that a device is idle.
+3. Each unfinished operation holds the device's capacity until a signed terminal receipt and a later health observation release it.
+
+Reading the devices without changing the key is not enough: a drain order can arrive after the reading. Raising the epoch also falls short, because the lost journal may have issued a higher epoch than any device has seen.
+
+The devices cannot supply everything. The operator must provide a complete inventory, the capacity groups, the policy, health observations made after the reports and the list of withdrawn targets. A forgotten device or withdrawal is not detected. The key change assumes an enrollment channel outside the coordinator's messages, which this model does not implement. Audit history is lost. One silent device halts new work for the whole domain.
+
 ## 3. Device state and recovery
 
 The [device agent](agent.py) records a drain instruction before withdrawing traffic. The coordinator issues a signed start decision for the grant. A retry returns the same decision. The agent records its intent before invoking the installer, so repeated delivery cannot start a second installation. It rejects decisions for a different device or running image and decisions received at or after the start deadline.
@@ -96,6 +108,7 @@ At 02:06, the successor still holds R1’s reservation. At 02:11, the signed rec
 | --- | --- |
 | `python reproduce.py` | The baseline admits the peer in four deliberately incomplete scenarios. |
 | `python -m unittest -v test_journal` | Restart and abrupt exit followed by reconciliation, stale coordinator, concurrent requests, unrelated service groups, refusal history. |
+| `python -m unittest -v test_rebuild` | Lost journal: key change, delayed orders, a silent device, held capacity and release on evidence. |
 | `python -m unittest -v test_agent` | Repeated and late delivery, installer failure, revocation before release, fencing of an older coordinator. |
 | `python -m unittest -v test_guarded test_revision` | A missing terminal record, an unresolved drain, a restart or changed group membership prevents premature release. Withdrawals survive restart. |
 | `python -m unittest -v test_delivery` | Local HTTPS transfer of inert bytes, interrupted reads, redirects, digest errors and staged file replacement. |
@@ -112,7 +125,7 @@ The tests perform no live route probes, firmware installations or rollbacks. The
 
 ## 6. Open questions
 
-Which device records can exclude a delayed reboot after an acknowledgment is lost? If the journal itself is lost, how can a successor reconstruct outstanding reservations?
+Which device records can exclude a delayed reboot after an acknowledgment is lost? After a lost journal, which enrollment mechanisms can replace a device's authority key and report its operations as one step?
 
 The [review scenarios](REVIEW.md) describe the failure cases. Contributions to the [discussion of reservation release](https://github.com/bariskapiyoldas/ietf-avr/issues/1) should use synthetic examples and omit credentials, production logs, device names and internal topology.
 
