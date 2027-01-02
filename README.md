@@ -58,6 +58,8 @@ A new empty journal knows of no reservations and would admit the peer while a de
 2. A missing report stops the rebuild. Silence is not evidence that a device is idle.
 3. Each unfinished operation holds the device's capacity until a signed terminal receipt and a later health observation release it.
 
+Ordering successors by a number is a known technique, not a contribution of this study: it serves the same purpose as the [sequencers of the Chubby lock service](https://www.usenix.org/legacy/events/osdi06/tech/full_papers/burrows/burrows_html/index.html), which let a server reject requests from an earlier lock holder.
+
 The number matters when two successors recover at once. Without it, a late enrollment from one can take back a device that the other has already read. [test_successors.py](test_successors.py) runs every ordering of two successors, two devices and one drain each, with all four choices of router:
 
 | Enrollment rule | Runs that drained both routers |
